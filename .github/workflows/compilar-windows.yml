@@ -1,0 +1,82 @@
+name: Compilar QtScrcpy en espanol (Windows)
+
+# Se ejecuta a mano: pestana Actions -> "Compilar QtScrcpy en espanol (Windows)" -> Run workflow
+on:
+  workflow_dispatch:
+
+env:
+  # Version exacta de QtScrcpy sobre la que se hizo la traduccion
+  QTSCRCPY_COMMIT: b018bec82cc32113cfd13e4ca7e0f198d71c69ef
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Descargar mis archivos (traduccion)
+        uses: actions/checkout@v4
+        with:
+          path: mine
+
+      - name: Descargar el codigo original de QtScrcpy
+        shell: bash
+        run: |
+          # el proyecto usa una direccion SSH para un submodulo; la cambiamos a https
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git clone https://github.com/barry-ran/QtScrcpy.git src
+          cd src
+          git checkout "$QTSCRCPY_COMMIT"
+          git submodule update --init --recursive
+
+      - name: Aplicar la traduccion al espanol
+        shell: bash
+        run: |
+          cp mine/main.cpp src/QtScrcpy/main.cpp
+          cp mine/dialog.cpp src/QtScrcpy/ui/dialog.cpp
+          cp mine/res.qrc src/QtScrcpy/res/res.qrc
+          cp mine/i18n-CMakeLists.txt src/QtScrcpy/res/i18n/CMakeLists.txt
+          cp mine/es_ES.ts src/QtScrcpy/res/i18n/es_ES.ts
+          cp mine/es_ES.qm src/QtScrcpy/res/i18n/es_ES.qm
+          cp mine/config.ini src/config/config.ini
+          # evita que advertencias del compilador nuevo detengan la compilacion
+          grep -rl -- "/WX" src --include=CMakeLists.txt | xargs -r sed -i 's# /WX##'
+          ls -la src/QtScrcpy/res/i18n
+
+      - name: Instalar Qt 5.15.2
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2019_64'
+          cache: true
+
+      - name: Compilar
+        shell: bash
+        run: |
+          QT_DIR=$(cygpath -m "$QT_ROOT_DIR")
+          cmake -S src -B build -G "Visual Studio 17 2022" -A x64 \
+            -DCMAKE_PREFIX_PATH="$QT_DIR" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel
+
+      - name: Armar la carpeta final
+        shell: bash
+        run: |
+          EXE=$(find src/output -name QtScrcpy.exe | head -n 1)
+          if [ -z "$EXE" ]; then
+            echo "No se encontro QtScrcpy.exe"
+            exit 1
+          fi
+          mkdir -p package
+          cp -r "$(dirname "$EXE")"/. package/
+          windeployqt --release --no-translations package/QtScrcpy.exe
+          mkdir -p package/config package/keymap
+          cp src/config/config.ini package/config/
+          cp -r src/keymap/. package/keymap/
+          ls -la package
+
+      - name: Subir el resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: QtScrcpy-espanol-windows-x64
+          path: package
+          if-no-files-found: error
